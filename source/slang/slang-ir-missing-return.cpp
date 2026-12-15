@@ -14,7 +14,8 @@ class DiagnosticSink;
 struct IRModule;
 
 // Returns false if compilation target does not allow and errors out(i.e. during downstream
-// compilation) on missing returns.
+// compilation) on missing returns. Only modules on language versions before 202c consult the
+// target; from 202c on, the omission is an error everywhere.
 static bool doesTargetAllowMissingReturns(CodeGenTarget target)
 {
     if (isKhronosTarget(target) || isWGPUTarget(target))
@@ -25,13 +26,23 @@ static bool doesTargetAllowMissingReturns(CodeGenTarget target)
     return true;
 }
 
-static void diagnoseMissingReturnForTarget(
+static void diagnoseMissingReturn(
     IRMissingReturn* missingReturn,
     DiagnosticSink* sink,
     CodeGenTarget target,
-    bool diagnoseWarning)
+    bool diagnoseWarning,
+    SlangLanguageVersion languageVersion)
 {
-    if (doesTargetAllowMissingReturns(target))
+    if (languageVersion >= SLANG_LANGUAGE_VERSION_202C)
+    {
+        // Slang 202c and later reject a missing return on every target, so there is no
+        // target to name in the message.
+        sink->diagnose(Diagnostics::MissingReturnError{
+            .targetClause = String(),
+            .location = missingReturn->sourceLoc,
+        });
+    }
+    else if (doesTargetAllowMissingReturns(target))
     {
         if (diagnoseWarning)
         {
@@ -40,8 +51,11 @@ static void diagnoseMissingReturnForTarget(
     }
     else
     {
+        StringBuilder targetClause;
+        targetClause << " for target '"
+                     << TypeTextUtil::getCompileTargetName(SlangCompileTarget(target)) << "'";
         sink->diagnose(Diagnostics::MissingReturnError{
-            .targetName = TypeTextUtil::getCompileTargetName(SlangCompileTarget(target)),
+            .targetClause = targetClause.produceString(),
             .location = missingReturn->sourceLoc,
         });
     }
@@ -51,7 +65,8 @@ void checkForMissingReturnsRec(
     IRInst* inst,
     DiagnosticSink* sink,
     CodeGenTarget target,
-    bool diagnoseWarning)
+    bool diagnoseWarning,
+    SlangLanguageVersion languageVersion)
 {
     if (auto code = as<IRGlobalValueWithCode>(inst))
     {
@@ -61,14 +76,19 @@ void checkForMissingReturnsRec(
 
             if (auto missingReturn = as<IRMissingReturn>(terminator))
             {
-                diagnoseMissingReturnForTarget(missingReturn, sink, target, diagnoseWarning);
+                diagnoseMissingReturn(
+                    missingReturn,
+                    sink,
+                    target,
+                    diagnoseWarning,
+                    languageVersion);
             }
         }
     }
 
     for (auto childInst : inst->getDecorationsAndChildren())
     {
-        checkForMissingReturnsRec(childInst, sink, target, diagnoseWarning);
+        checkForMissingReturnsRec(childInst, sink, target, diagnoseWarning, languageVersion);
     }
 }
 
@@ -76,10 +96,16 @@ void checkForMissingReturns(
     IRModule* module,
     DiagnosticSink* sink,
     CodeGenTarget target,
-    bool diagnoseWarning)
+    bool diagnoseWarning,
+    SlangLanguageVersion languageVersion)
 {
     // Look for any `missingReturn` instructions
-    checkForMissingReturnsRec(module->getModuleInst(), sink, target, diagnoseWarning);
+    checkForMissingReturnsRec(
+        module->getModuleInst(),
+        sink,
+        target,
+        diagnoseWarning,
+        languageVersion);
 }
 
 } // namespace Slang
