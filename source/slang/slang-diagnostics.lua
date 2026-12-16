@@ -5194,7 +5194,11 @@ err(
     "missing-return-error",
     41009,
     "non-void function must return",
-    span { loc = "location", message = "non-void function must return in all cases for target '~targetName'" }
+    -- The rule is unconditional starting with Slang 202c, so the span message cannot
+    -- always name a target: modules on 202c pass an empty `targetClause`, while the
+    -- target-restricted wording for older language versions is supplied by the caller
+    -- as " for target '<target>'".
+    span { loc = "location", message = "non-void function must return in all cases~targetClause" }
 )
 
 warning(
